@@ -4571,9 +4571,9 @@ fn add_stack_abilities(
     target_ctx: &super::filter::FilterContext,
     targets: &mut Vec<TargetRef>,
 ) {
-    let targeting_entry = targeting_stack_entry_id(state, source_id, target_ctx);
+    let targeting_entries = targeting_stack_entry_ids(state, source_id, target_ctx);
     for entry in &state.stack {
-        if Some(entry.id) == targeting_entry {
+        if targeting_entries.contains(&Some(entry.id)) {
             continue;
         }
         if stack_ability_matches_filter(state, entry, filter, source_controller, source_id) {
@@ -4868,28 +4868,56 @@ fn stack_spell_target_candidates<'a>(
     source_id: ObjectId,
     target_ctx: &super::filter::FilterContext,
 ) -> impl Iterator<Item = &'a StackEntry> {
-    let targeting_entry = targeting_stack_entry_id(state, source_id, target_ctx);
-    targetable_stack_spell_entries(state).filter(move |entry| Some(entry.id) != targeting_entry)
+    let targeting_entries = targeting_stack_entry_ids(state, source_id, target_ctx);
+    targetable_stack_spell_entries(state)
+        .filter(move |entry| !targeting_entries.contains(&Some(entry.id)))
 }
 
-/// CR 115.5 + CR 115.7d: Exclude the stack object whose targets are being chosen.
-/// CR 400.7: An ability's source may have moved and become a different object.
-fn targeting_stack_entry_id(
+/// CR 115.5 + CR 115.7d: Exclude the stack objects whose targets are being
+/// chosen. CR 400.7: An ability's source may have moved and become a different
+/// object.
+///
+/// CR 603.3 + CR 603.3d: a triggered ability is put on the stack before its
+/// targets are chosen, so while its slots are built its own entry is already
+/// on the stack. That entry is excluded beside the ambient fallback.
+fn targeting_stack_entry_ids(
     state: &GameState,
     source_id: ObjectId,
     target_ctx: &super::filter::FilterContext,
-) -> Option<ObjectId> {
+) -> [Option<ObjectId>; 2] {
     match target_ctx.stack_trigger_context {
-        Some(context) => Some(context.entry_id),
-        None if target_ctx.trigger_source.is_none()
-            && target_ctx
-                .ability
-                .is_none_or(|ability| ability.source_is_current(state)) =>
-        {
-            Some(source_id)
+        Some(context) => [Some(context.entry_id), None],
+        None => {
+            let ambient = (target_ctx.trigger_source.is_none()
+                && target_ctx
+                    .ability
+                    .is_none_or(|ability| ability.source_is_current(state)))
+            .then_some(source_id);
+            [ambient, trigger_under_construction_of(state, source_id)]
         }
-        None => None,
     }
+}
+
+/// CR 603.3c + CR 603.3d: the entry of the triggered ability being put on the
+/// stack. Only the topmost in-construction entry is that ability.
+pub(crate) fn live_trigger_target_entry(state: &GameState) -> Option<ObjectId> {
+    state
+        .pending_trigger_entry
+        .filter(|&id| state.stack.back().is_some_and(|entry| entry.id == id))
+}
+
+/// CR 603.3d + CR 115.5: the trigger under construction, when it is a
+/// triggered ability of `source_id`.
+fn trigger_under_construction_of(state: &GameState, source_id: ObjectId) -> Option<ObjectId> {
+    let entry_id = live_trigger_target_entry(state)?;
+    state
+        .stack
+        .back()
+        .filter(|entry| {
+            entry.source_id == source_id
+                && matches!(entry.kind, StackEntryKind::TriggeredAbility { .. })
+        })
+        .map(|_| entry_id)
 }
 
 /// CR 110.1 + CR 113.6: targeting restrictions for an object that is not a

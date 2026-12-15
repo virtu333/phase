@@ -3102,7 +3102,7 @@ fn restore_ordinary_target_repair(state: &mut GameState) -> Result<(), Persisted
         }
         WaitingFor::TriggerTargetSelection { selection, .. } if selection.repair.is_some() => {
             let (slots, progress) = with_departure_trigger_target_context(state, |state| {
-                let id = live_trigger_target_entry(state)?;
+                let id = super::targeting::live_trigger_target_entry(state)?;
                 let trigger = state.pending_trigger.as_ref()?;
                 let entry = state.stack.back()?;
                 let WaitingFor::TriggerTargetSelection {
@@ -21863,14 +21863,6 @@ pub(super) struct PendingTriggerDepartureAnswers {
     answers: ability_utils::DepartureTargetAnswers,
 }
 
-fn live_trigger_target_entry(state: &GameState) -> Option<ObjectId> {
-    // CR 603.3c + CR 603.3d: only the topmost in-construction entry is the
-    // ability being put on the stack.
-    state
-        .pending_trigger_entry
-        .filter(|&id| state.stack.back().is_some_and(|entry| entry.id == id))
-}
-
 /// CR 706.2 + CR 603.12: use the firing event and its die result for both reads.
 fn with_departure_trigger_target_context<T>(
     state: &mut GameState,
@@ -21903,7 +21895,7 @@ pub(super) fn capture_pending_trigger_target_answers(
     if !ability_utils::target_selection_has_answers(selection) {
         return None;
     }
-    let entry_id = live_trigger_target_entry(state)?;
+    let entry_id = super::targeting::live_trigger_target_entry(state)?;
     let answers = with_departure_trigger_target_context(state, |state| {
         let WaitingFor::TriggerTargetSelection {
             target_slots,
@@ -21959,7 +21951,7 @@ pub(super) fn rebuild_pending_trigger_target_selection_prompt(
     else {
         return false;
     };
-    let Some(entry_id) = live_trigger_target_entry(state) else {
+    let Some(entry_id) = super::targeting::live_trigger_target_entry(state) else {
         return false;
     };
     let Some(pending) = state.pending_trigger.as_ref() else {
